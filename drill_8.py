@@ -8,6 +8,7 @@ into TalentLMS → Module 8 → Core Skills Drill.
 """
 
 import numpy as np
+from sentence_transformers import SentenceTransformer
 import weaviate
 
 
@@ -23,7 +24,9 @@ def embed_text(text: str) -> np.ndarray:
     """
     # TODO: load all-MiniLM-L6-v2 (consider loading once at module level for speed)
     # TODO: encode the text and return as float32 numpy array of shape (384,)
-    raise NotImplementedError("embed_text is not yet implemented")
+    model = SentenceTransformer("all-MiniLM-L6-v2")
+    v = model.encode(text, convert_to_numpy=True).astype(np.float32)
+    return v
 
 
 def weaviate_ready(url: str) -> bool:
@@ -33,7 +36,10 @@ def weaviate_ready(url: str) -> bool:
     raising a connection error.
     """
     # TODO: try weaviate.Client(url).is_ready(); return False on any exception
-    raise NotImplementedError("weaviate_ready is not yet implemented")
+    try:
+        return weaviate.Client(url).is_ready()
+    except:
+        return False
 
 
 def ingest_corpus(client: weaviate.Client, class_name: str, items: list[dict]) -> int:
@@ -53,4 +59,23 @@ def ingest_corpus(client: weaviate.Client, class_name: str, items: list[dict]) -
     # TODO: batch-add each item with vector=item["vector"]
     # TODO: flush the batch
     # TODO: query the aggregate count and return it
-    raise NotImplementedError("ingest_corpus is not yet implemented")
+    if class_name not in [c["class"] for c in client.schema.get()["classes"]]:
+        client.schema.create_class({
+            "class": class_name,
+            "vectorizer": "none",
+            "properties": [
+                {"name": "title", "dataType": ["text"]},
+                {"name": "text", "dataType": ["text"], "indexInverted": True, "indexTimestamps": False}
+            ]
+        })
+    batch = client.batch
+    with batch as b:
+        for item in items:
+            b.add_data_object(
+                data_object={"title": item["title"], "text": item["text"]},
+                class_name=class_name,
+                vector=item["vector"]
+            )
+    batch.flush()
+    result = client.query.aggregate(class_name).with_meta_count().do()
+    return result["data"]["Aggregate"][class_name][0]["meta"]["count"]
